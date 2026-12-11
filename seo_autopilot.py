@@ -56,19 +56,96 @@ def save_log(entries: list[dict]):
 # ──────────────────────────────────────────
 # Pick next topic
 # ──────────────────────────────────────────
+_OLD_YEAR_RE = re.compile(r"\b(?:19|20)\d{2}(?:\s*/\s*\d{2,4})?\b")
+_TOPIC_STOPWORDS = {
+    "uk", "tax", "guide", "how", "what", "when", "why", "who", "which", "can", "does", "do",
+    "you", "your", "the", "for", "and", "with", "from", "into", "about", "claim", "explained",
+    "rules", "need", "should", "is", "are", "a", "an", "of", "to", "in", "on", "my", "i",
+}
+
+
+def _clean_topic(topic: str, tax_year: str) -> str:
+    """Remove stale years (e.g. 2024, 2024/25) so old dates never reach a title."""
+    keep = set(re.findall(r"\d{4}", tax_year or ""))
+    cleaned = _OLD_YEAR_RE.sub(lambda m: m.group(0) if m.group(0)[:4] in keep else "", topic)
+    return re.sub(r"\s{2,}", " ", cleaned).strip(" -,:")
+
+
+def _topic_words(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    return {w for w in words if len(w) > 2 and w not in _TOPIC_STOPWORDS and not w.isdigit()}
+
+
+def _existing_post_titles(cfg: dict) -> list[str]:
+    """Titles and slugs of every published post, so new topics never repeat one."""
+    wp_url = cfg.get("wordpress_url", "https://nd-ca.co.uk").rstrip("/")
+    titles: list[str] = []
+    for page in range(1, 11):
+        try:
+            resp = requests.get(
+                f"{wp_url}/wp-json/wp/v2/posts",
+                params={"per_page": 100, "page": page, "_fields": "title,slug"},
+                timeout=30,
+            )
+        except Exception as e:
+            print(f"[WARNING] Could not load existing posts: {e}")
+            break
+        if resp.status_code != 200:
+            break
+        items = resp.json()
+        for p in items:
+            title = re.sub(r"<[^>]+>", "", (p.get("title") or {}).get("rendered", ""))
+            titles.append(f"{title} {p.get('slug', '').replace('-', ' ')}")
+        if len(items) < 100:
+            break
+    print(f"[INFO] Loaded {len(titles)} existing posts for duplicate checking.")
+    return titles
+
+
+def _is_duplicate(topic: str, existing: list[str]) -> bool:
+    """True when most of the topic's meaningful words already appear in one post title."""
+    tw = _topic_words(topic)
+    if not tw:
+        return False
+    for title in existing:
+        ew = _topic_words(title)
+        hits = sum(1 for w in tw if any(e.startswith(w[:6]) or w.startswith(e[:6]) for e in ew if len(e) > 2))
+        if hits >= 2 and hits / len(tw) >= 0.6:
+            return True
+    return False
+
+
 def pick_topic(cfg: dict, log: list[dict]) -> str:
     used_titles = {e["topic"].lower() for e in log}
+    tax_year = cfg.get("tax_year", "2026/27")
+    existing = _existing_post_titles(cfg)
 
+    def usable(bank: list[str]) -> list[str]:
+        out = []
+        for t in bank:
+            if t.lower() in used_titles:
+                continue
+            clean = _clean_topic(t, tax_year)
+            if not clean or clean.lower() in used_titles:
+                continue
+            if _is_duplicate(clean, existing):
+                print(f"[INFO] Skipping topic already covered on the site: {clean}")
+                continue
+            out.append(clean)
+        return out
+
+    bank: list[str] = []
     if TOPICS.exists():
         with open(TOPICS) as f:
-            bank: list[str] = json.load(f)
-        unused = [t for t in bank if t.lower() not in used_titles]
+            bank = json.load(f)
+        unused = usable(bank)
         if unused:
             return random.choice(unused)
 
     print("[INFO] Topic bank empty. Generating new topics via Claude...")
     client = anthropic.Anthropic(api_key=cfg["anthropic_api_key"])
     niche = cfg.get("niche", "accounting and finance for UK small businesses and founders")
+    covered = "\n".join(f"- {t}" for t in existing[:300])
 
     msg = client.messages.create(
         model="claude-sonnet-4-6",
@@ -79,7 +156,11 @@ def pick_topic(cfg: dict, log: list[dict]) -> str:
                 f"Generate 20 specific, search-intent SEO article topics for a blog about: {niche}.\n"
                 "Each topic should target a keyword a small business owner or founder would search on Google.\n"
                 "Focus on practical, problem-solving topics.\n"
-                "Return ONLY a JSON array of strings — no explanation, no markdown fences."
+                f"Never include a year or tax year in a topic. The current tax year is {tax_year}.\n"
+                "Every topic must cover something the blog has not already covered. "
+                "These posts already exist, so do not suggest the same subject again in different words:\n"
+                f"{covered}\n"
+                "Return ONLY a JSON array of strings, no explanation, no markdown fences."
             )
         }]
     )
@@ -87,18 +168,14 @@ def pick_topic(cfg: dict, log: list[dict]) -> str:
     raw = re.sub(r"^```json\s*|^```\s*|```$", "", raw, flags=re.MULTILINE).strip()
     new_topics: list[str] = json.loads(raw)
 
-    existing: list[str] = []
-    if TOPICS.exists():
-        with open(TOPICS) as f:
-            existing = json.load(f)
-    merged = list(dict.fromkeys(existing + new_topics))
+    merged = list(dict.fromkeys(bank + new_topics))
     with open(TOPICS, "w") as f:
         json.dump(merged, f, indent=2)
     print(f"[INFO] Added {len(new_topics)} topics to bank.")
 
-    unused = [t for t in merged if t.lower() not in used_titles]
+    unused = usable(merged)
     if not unused:
-        sys.exit("[ERROR] All topics already published. Add more to topics.json.")
+        sys.exit("[ERROR] No new topics left that the site has not already covered. Add more to topics.json.")
     return random.choice(unused)
 
 # ──────────────────────────────────────────
@@ -394,7 +471,7 @@ def review_article(cfg: dict, article: dict) -> tuple[dict, bool]:
         "YOUR TASK:\n"
         "1. Check every tax figure, rate, threshold, and allowance against the rates above.\n"
         f"2. Replace any reference to the wrong tax year (e.g. 2024/25) with {tax_year}.\n"
-        "3. Correct any figures that don't match the rates provided.\n"
+        f"3. The rates above are correct and final for {tax_year}. Only change a figure when it contradicts them. Never change a figure which already matches them, even if you believe the rate is different.\n"
         "4. If a figure or claim cannot be verified from the rates above and could be wrong, "
         "replace it with 'check the latest HMRC guidance for current figures'.\n"
         "5. Do not change the writing style, structure, or any non-tax content.\n\n"
@@ -418,6 +495,12 @@ def review_article(cfg: dict, article: dict) -> tuple[dict, bool]:
     corrected["title"] = result.get("corrected_title", article["title"])
     corrected["meta_description"] = result.get("corrected_meta", article.get("meta_description", ""))
     corrected["html_content"] = result.get("corrected_content", article["html_content"])
+    # Safety net: never let the review remove a figure which matches the configured rates.
+    original_html = article["html_content"]
+    lost = [str(v) for v in rates.values() if str(v) and str(v) in original_html and str(v) not in corrected["html_content"]]
+    if lost:
+        print(f"[WARNING] Review removed correct configured figures ({', '.join(lost)}). Keeping the original content.")
+        corrected["html_content"] = original_html
 
     issues = result.get("issues_found", [])
     if issues:
