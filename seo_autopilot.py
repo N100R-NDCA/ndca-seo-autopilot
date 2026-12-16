@@ -154,7 +154,10 @@ def pick_topic(cfg: dict, log: list[dict]) -> str:
             "role": "user",
             "content": (
                 f"Generate 20 specific, search-intent SEO article topics for a blog about: {niche}.\n"
-                "Each topic should target a keyword a small business owner or founder would search on Google.\n"
+                "Each topic must target a search made by a UK limited company director, sole trader or online seller who is likely to hire an accountant soon, "
+                "for example choosing or switching accountant, accountancy fees, setting up or running a limited company, paying yourself as a director, "
+                "VAT registration, payroll for a first employee, year-end accounts, Corporation Tax and Self Assessment for business owners.\n"
+                "Do not suggest topics aimed at employees, pensions, investing, benefits, gaming news or general consumer questions.\n"
                 "Focus on practical, problem-solving topics.\n"
                 f"Never include a year or tax year in a topic. The current tax year is {tax_year}.\n"
                 "Every topic must cover something the blog has not already covered. "
