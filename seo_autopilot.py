@@ -118,7 +118,7 @@ def _is_duplicate(topic: str, existing: list[str]) -> bool:
 def pick_topic(cfg: dict, log: list[dict]) -> str:
     used_titles = {e["topic"].lower() for e in log}
     tax_year = cfg.get("tax_year", "2026/27")
-    existing = _existing_post_titles(cfg)
+    existing = _existing_post_titles(cfg) + [e.get("title", "") for e in log]  # also covers drafts and merged guides
 
     def usable(bank: list[str]) -> list[str]:
         out = []
