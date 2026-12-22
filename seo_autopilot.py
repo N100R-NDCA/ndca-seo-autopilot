@@ -617,7 +617,7 @@ CONTRACTIONS = {
 ENQUIRY_BOX = (
     '<div class="ndca-enquiry"><p class="ndca-enquiry-title">Want an accountant to handle this for you?</p>'
     '<p class="ndca-enquiry-text">NDCA is an ACCA-regulated accountancy practice with fixed monthly fees and a named '
-    'accountant who normally gets back to you the same day.</p><p class="ndca-enquiry-btn"><a class="ndca-button-cta" '
+    'accountant.</p><p class="ndca-enquiry-btn"><a class="ndca-button-cta" '
     'href="https://app.usesocket.com/f/54fbc393-af21-42ff-a12c-746ec1b8c00f" target="_blank" rel="noopener">'
     'Get My Accounting Quote</a></p></div>'
 )
