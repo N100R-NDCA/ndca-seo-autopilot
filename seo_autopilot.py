@@ -666,20 +666,26 @@ def apply_house_style(html: str) -> str:
         html = html.rstrip() + "\n" + ENQUIRY_BOX
     return html
 
-SMALL_WORDS = {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "vs", "via", "with"}
-KEEP_AS_WRITTEN = {"eBay", "iPhone", "iPad"}
+# Names that keep their capitals inside a sentence-case title
+KEEP_CAPS = [
+    "Making Tax Digital", "Self Assessment", "Corporation Tax", "Income Tax", "Capital Gains Tax", "National Insurance",
+    "Employment Allowance", "Annual Investment Allowance", "Business Asset Disposal Relief", "Entrepreneurs' Relief",
+    "Companies House", "Construction Industry Scheme", "Flat Rate Scheme", "Stamp Duty", "Child Benefit", "Government Gateway",
+    "TikTok Shop", "TikTok", "TikTokers", "YouTube", "YouTubers", "Instagram", "Twitch", "Kick", "Whatnot", "Etsy", "eBay", "Amazon",
+    "Shopify", "Vinted", "Depop", "Patreon", "Substack", "OnlyFans", "Roblox", "Xero", "QuickBooks", "Sage", "FreeAgent", "Apron", "Dext", "Stripe", "PayPal", "Google", "Apple",
+    "January", "February", "April", "June", "July", "August", "September", "October", "November", "December",
+    "Section", "Class", "England", "Scotland", "Wales", "Northern Ireland", "Scottish", "British", "European", "London", "Autumn Budget", "Christmas",
+]
 
-
-def title_case(title: str) -> str:
-    """Title Case blog titles to match the rest of the site. Acronyms and brand spellings stay as written."""
-    out = []
-    start = True
-    for word in title.split(" "):
-        if word and word not in KEEP_AS_WRITTEN and (start or word.lower() not in SMALL_WORDS):
-            word = "-".join(seg[:1].upper() + seg[1:] if seg[:1].islower() else seg for seg in word.split("-"))
-        out.append(word)
-        start = word.endswith((":", "?"))
-    return " ".join(out)
+def sentence_case(title: str) -> str:
+    """Sentence case blog titles to match the rest of the site. Acronyms and names keep their capitals."""
+    out = re.sub(r"[A-Za-z][A-Za-z'’]*", lambda m: m.group(0).lower() if re.fullmatch(r"[A-Z][a-z'’]+|A", m.group(0)) else m.group(0), title)
+    for name in KEEP_CAPS:
+        pattern = re.escape(name).replace("'", "['’]")
+        out = re.sub(rf"(?<![A-Za-z]){pattern}(?![A-Za-z])", name, out, flags=re.IGNORECASE)
+    out = re.sub(r"\bmarch(?= 20\d\d)|(?<=\d )march\b", "March", out)
+    out = re.sub(r"\bmay(?= 20\d\d)|(?<=\d )may\b", "May", out)
+    return re.sub(r"(^|[?!.]\s+)([a-z])(?!Bay\b|Phone\b|Pad\b)", lambda m: m.group(1) + m.group(2).upper(), out)
 
 # ──────────────────────────────────────────
 # Main
@@ -701,7 +707,7 @@ def main():
 
     article, is_publishable = review_article(cfg, article)
     print(f"[INFO] Reviewed title: '{article['title']}'")
-    article["title"] = title_case(article["title"])
+    article["title"] = sentence_case(article["title"])
 
     image_url = get_featured_image_url(cfg, article.get("focus_keyword", topic))
     if image_url:
